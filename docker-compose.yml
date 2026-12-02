@@ -1,0 +1,9 @@
+services:
+  osint-server:
+    build: .
+    container_name: osint-server
+    ports:
+      - "8001:8001"
+    env_file:
+      - .env
+    restart: unless-stopped
