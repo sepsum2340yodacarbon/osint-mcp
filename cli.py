@@ -4,7 +4,7 @@ import json
 import os
 import sys
 from fastmcp import Client
-from litellm import RateLimitError, acompletion
+from fastmcp.exceptions import ToolError
 
 MCP_URL = os.getenv("OSINT_MCP_URL", "http://localhost:8001/mcp")
 
@@ -27,6 +27,8 @@ def mcp_tools_to_openai_schema(mcp_tools) -> list[dict]:
 
 
 async def run_investigation(prompt: str, model: str, server_url: str):
+    from litellm import acompletion
+
     # 1. Connect to the Dockerized MCP server over Streamable HTTP
     async with Client(server_url) as mcp_client:
         mcp_tools = await mcp_client.list_tools()
@@ -82,9 +84,18 @@ async def run_investigation(prompt: str, model: str, server_url: str):
                 )
 
 
+async def print_investigation_json(target: str, server_url: str):
+    async with Client(server_url) as mcp_client:
+        result = await mcp_client.call_tool("investigate_entity", {"target": target})
+
+    if not isinstance(result.data, dict):
+        raise RuntimeError("MCP server returned no structured investigation result")
+    print(json.dumps(result.data, indent=2, ensure_ascii=False))
+
+
 def main():
     parser = argparse.ArgumentParser(description="Model-Agnostic OSINT CLI")
-    parser.add_argument("query", help="Target or question (e.g. 'Investigate cloudflare.com')")
+    parser.add_argument("query", help="Natural-language query, or a target when using --json")
     parser.add_argument(
         "-m",
         "--model",
@@ -92,7 +103,20 @@ def main():
         help="LiteLLM model string (e.g. gpt-4o, claude-3-7-sonnet-latest, gemini/gemini-2.5-flash, ollama/llama3.2)",
     )
     parser.add_argument("--url", default=MCP_URL, help="MCP server URL")
+    parser.add_argument("--json", action="store_true", help="Print raw MCP results without using a model")
     args = parser.parse_args()
+
+    if args.json:
+        target = args.query.strip()
+        if not target:
+            parser.error("--json requires a nonempty target")
+        try:
+            asyncio.run(print_investigation_json(target, args.url))
+        except (RuntimeError, ToolError) as error:
+            parser.exit(1, f"MCP investigation failed: {error}\n")
+        return
+
+    from litellm import RateLimitError
 
     try:
         asyncio.run(run_investigation(args.query, args.model, args.url))

@@ -19,10 +19,10 @@ It separates **data collection** (a Dockerized MCP server firing concurrent look
 +-----------------------------------+                               +-----------------------------------+
 ```
 
-## Key Separation of Concerns
-LLM API Keys (OPENAI_API_KEY, ANTHROPIC_API_KEY, GEMINI_API_KEY) stay strictly on your host machine for cli.py. The Docker container never sees them.
+## Credentials
 
-OSINT Data Keys (SHODAN_API_KEY, SERPER_API_KEY, etc.) are passed into the Docker container environment for server.py.
+- **Collector credentials.** Docker Compose loads `.env` into the MCP server when it creates the container. Set `SHODAN_API_KEY` there to enable keyed Shodan lookups in either mode.
+- **Model credentials.** For a model-written brief, export the provider key in the host shell before running the CLI. Keeping it in the shell keeps it out of the container's `.env` configuration. If you choose to store it in `.env`, `uv run --env-file .env` also loads the file into the CLI process. Compose will pass that same key into the container.
 
 ## Project Structure
 
@@ -41,7 +41,7 @@ Docker (Docker Desktop or OrbStack)
 
 uv (Python package and environment manager)
 
-At least one LLM API key (or a local Ollama instance)
+An LLM API key or a local Ollama instance is required for a model-written brief. Raw JSON requires only the running MCP server.
 
 You will need the Python `uv` package to use this project. If you do not have it installed already you can use the command below (Mac only):
 ```bash
@@ -74,12 +74,32 @@ docker ps
 ```
 
 ## Usage
-Set the environment variable for your preferred AI provider and pass a natural language query to cli.py. The LLM will automatically parse your target, trigger the MCP server's investigate_entity tool, and summarize the findings.
+
+Both modes connect to the MCP server at `http://localhost:8001/mcp` by default. The server exposes `investigate_entity`, which classifies the target and runs the relevant collectors. For a domain, these include Certificate Transparency, RDAP, Shodan DNS when configured, and Google Public DNS.
+
+| Mode | What the CLI calls | What it prints |
+| --- | --- | --- |
+| `--json example.com` | Calls `investigate_entity` once with `example.com`. | The full MCP result, including each collector's response, skip, or error. |
+| `"Investigate example.com"` | Lists MCP tools and sends the prompt and tool definitions to a model. If the model requests a lookup, the CLI calls the MCP tool and sends its results back to the model. | The model's brief, which may omit individual collector details. |
+
+### Raw JSON
+
+Start here to inspect which collectors ran or troubleshoot a lookup. Pass a domain, IPv4 address, email address, or username directly. The CLI writes JSON to stdout. From the repository root, use shell redirection to save it under the Git-ignored `assets/` directory.
+
+```bash
+uv run cli.py --json example.com
+
+mkdir -p assets
+uv run cli.py --json example.com > assets/results.json
+```
 
 ### OpenAI
+
+Use this mode for a model-written brief. `gpt-4o-mini` is the default, so `--model` is optional for this example.
+
 ```bash
 export OPENAI_API_KEY="sk-..."
-uv run --env-file .env cli.py "Investigate cloudflare.com" --model gpt-4o-mini
+uv run cli.py "Investigate example.com"
 ```
 
 ### Anthropic (Claude)
@@ -100,7 +120,10 @@ Flag                Description                         Default
 query               Natural language reconnaissance     (Required)
                     request or target entity
 
--m, --modelAny      LiteLLM-supported model string      gpt-4o-mini
+-m, --model         LiteLLM-supported model string      gpt-4o-mini
+
+--json              Send a target directly to MCP       Off
+                    and print raw JSON
 
 --url               Endpoint URL of the running         http://localhost:8001/mcp
                     MCP server
